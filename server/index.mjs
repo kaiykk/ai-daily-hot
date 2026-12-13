@@ -7,6 +7,7 @@ import { translateItemsOnDemand } from './translator.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DIST_DIR = path.resolve(__dirname, '../dist');
+const HOST = process.env.HOST || '127.0.0.1';
 const PORT = Number(process.env.PORT || 3456);
 
 const MIME_TYPES = {
@@ -117,6 +118,6 @@ const server = http.createServer(async (req, res) => {
   await serveStatic(res, url.pathname);
 });
 
-server.listen(PORT, () => {
-  console.log(`[ai-daily-hot] Server listening on http://localhost:${PORT}`);
+server.listen(PORT, HOST, () => {
+  console.log(`[ai-daily-hot] Server listening on http://${HOST}:${PORT}`);
 });
