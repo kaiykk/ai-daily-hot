@@ -2,8 +2,14 @@ import http from 'node:http';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { getHotFeed } from './aggregator.mjs';
-import { translateItemsOnDemand } from './translator.mjs';
+import { loadEnv } from './env.mjs';
+import { getDb } from './db.mjs';
+import { handleDeskGet, handleDeskPost } from './desk.mjs';
+import { handleCollectGet, handleCollectPost } from './collect.mjs';
+import { getSummarizeStatus, summarizeItem } from './summarize.mjs';
+import { handleXIngestPost, handleXFetchPost } from './x-ingest.mjs';
+
+loadEnv();
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DIST_DIR = path.resolve(__dirname, '../dist');
@@ -19,25 +25,29 @@ const MIME_TYPES = {
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
   '.ico': 'image/x-icon',
+  '.txt': 'text/plain; charset=utf-8',
   '.woff2': 'font/woff2',
 };
 
 function sendJson(res, status, data) {
-  const body = JSON.stringify(data);
   res.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
-    'Access-Control-Allow-Origin': '*',
     'Cache-Control': 'no-store',
   });
-  res.end(body);
+  res.end(JSON.stringify(data));
 }
 
-async function readJsonBody(req) {
+async function readJsonBody(req, maxBytes = 2 * 1024 * 1024) {
   const chunks = [];
+  let total = 0;
   for await (const chunk of req) {
+    total += chunk.length;
+    if (total > maxBytes) {
+      throw Object.assign(new Error('payload_too_large'), { status: 413 });
+    }
     chunks.push(chunk);
   }
-  const raw = Buffer.concat(chunks).toString('utf-8');
+  const raw = Buffer.concat(chunks).toString('utf-8').trim();
   return raw ? JSON.parse(raw) : {};
 }
 
@@ -47,9 +57,7 @@ async function serveStatic(res, reqPath) {
 
   try {
     const stat = await fs.stat(filePath);
-    if (stat.isDirectory()) {
-      filePath = path.join(filePath, 'index.html');
-    }
+    if (stat.isDirectory()) filePath = path.join(filePath, 'index.html');
     const data = await fs.readFile(filePath);
     const ext = path.extname(filePath).toLowerCase();
     res.writeHead(200, {
@@ -64,60 +72,115 @@ async function serveStatic(res, reqPath) {
       res.end(indexHtml);
     } catch {
       res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
-      res.end('前端尚未构建，请运行 npm run build 或 npm run dev。');
+      res.end('Frontend not built yet. Run "npm run build" or "npm run dev".');
     }
   }
 }
 
-const server = http.createServer(async (req, res) => {
-  const url = new URL(req.url || '/', `http://localhost:${PORT}`);
+export function createServer({ dbPath } = {}) {
+  const db = getDb(dbPath);
 
-  if (req.method === 'OPTIONS') {
-    res.writeHead(204, {
-      'Access-Control-Allow-Origin': '*',
-      'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-      'Access-Control-Allow-Headers': 'Content-Type',
-    });
-    res.end();
-    return;
-  }
+  const server = http.createServer(async (req, res) => {
+    const url = new URL(req.url || '/', `http://${HOST}:${PORT}`);
 
-  if (url.pathname === '/api/health') {
-    sendJson(res, 200, { ok: true, service: 'ai-daily-hot', now: new Date().toISOString() });
-    return;
-  }
-
-  if (url.pathname === '/api/hot') {
     try {
-      const forceRefresh = url.searchParams.get('refresh') === '1';
-      const data = await getHotFeed({ forceRefresh });
-      sendJson(res, 200, data);
+      if (url.pathname === '/api/health') {
+        const llm = await getSummarizeStatus(db);
+        sendJson(res, 200, {
+          ok: true,
+          service: 'lens-ai-daily-v2',
+          now: new Date().toISOString(),
+          llmConfigured: llm.configured,
+        });
+        return;
+      }
+
+      if (url.pathname === '/api/desk') {
+        if (req.method === 'GET') {
+          const out = await handleDeskGet(db, url);
+          sendJson(res, out.status, out.body);
+          return;
+        }
+        if (req.method === 'POST') {
+          if (
+            req.headers['sec-fetch-site'] === 'cross-site' ||
+            !String(req.headers['content-type'] || '').startsWith('application/json')
+          ) {
+            sendJson(res, 403, { error: 'forbidden' });
+            return;
+          }
+          const body = await readJsonBody(req);
+          const out = await handleDeskPost(db, body);
+          sendJson(res, out.status, out.body);
+          return;
+        }
+      }
+
+      if (url.pathname === '/api/collect') {
+        if (req.method === 'GET') {
+          const out = await handleCollectGet(db, url);
+          sendJson(res, out.status, out.body);
+          return;
+        }
+        if (req.method === 'POST') {
+          if (
+            req.headers['sec-fetch-site'] === 'cross-site' ||
+            !String(req.headers['content-type'] || '').startsWith('application/json')
+          ) {
+            sendJson(res, 403, { error: 'forbidden' });
+            return;
+          }
+          const body = await readJsonBody(req);
+          const out = await handleCollectPost(db, body);
+          sendJson(res, out.status, out.body);
+          return;
+        }
+      }
+
+      if (url.pathname === '/api/summarize/status' && req.method === 'GET') {
+        sendJson(res, 200, await getSummarizeStatus(db));
+        return;
+      }
+
+      if (url.pathname === '/api/summarize' && req.method === 'POST') {
+        const body = await readJsonBody(req);
+        const out = await summarizeItem(db, body);
+        sendJson(res, out.status, out.body);
+        return;
+      }
+
+      if (url.pathname === '/api/x/ingest' && req.method === 'POST') {
+        const body = await readJsonBody(req);
+        const out = await handleXIngestPost(req, db, body);
+        sendJson(res, out.status, out.body);
+        return;
+      }
+
+      if (url.pathname === '/api/x/fetch' && req.method === 'POST') {
+        const body = await readJsonBody(req);
+        const out = await handleXFetchPost(req, db, body);
+        sendJson(res, out.status, out.body);
+        return;
+      }
+
+      await serveStatic(res, url.pathname);
     } catch (err) {
-      sendJson(res, 500, {
-        error: '聚合 AI 每日热点失败',
+      const status = err?.status || 500;
+      console.error('[lens-v2] request error:', err);
+      sendJson(res, status, {
+        error: 'internal_error',
         detail: err instanceof Error ? err.message : String(err),
       });
     }
-    return;
-  }
+  });
 
-  if (url.pathname === '/api/translate' && req.method === 'POST') {
-    try {
-      const body = await readJsonBody(req);
-      const translations = await translateItemsOnDemand(body.items || []);
-      sendJson(res, 200, { translations });
-    } catch (err) {
-      sendJson(res, 500, {
-        error: '实时翻译失败',
-        detail: err instanceof Error ? err.message : String(err),
-      });
-    }
-    return;
-  }
+  return { server, db };
+}
 
-  await serveStatic(res, url.pathname);
-});
-
-server.listen(PORT, HOST, () => {
-  console.log(`[ai-daily-hot] Server listening on http://${HOST}:${PORT}`);
-});
+const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isMain) {
+  const { server } = createServer();
+  server.listen(PORT, HOST, () => {
+    console.log(`[lens-v2] Server listening on http://${HOST}:${PORT}`);
+  });
+}
