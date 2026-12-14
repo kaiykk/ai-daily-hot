@@ -148,6 +148,8 @@ export default function App(){
  const topX=daily.filter(i=>i.star&&isX(i))
  const follow=daily.filter(i=>i.status==='待跟进')
  const plans=items.filter(inPlan).sort((a,b)=>priority(a,b,m))
+ const proposal=daily.filter(i=>!isX(i)&&!i.star&&allowed(i,m)).sort((a,b)=>priority(a,b,m)).slice(0,Math.max(0,10-news.length))
+ const newsRecommendedIds=new Set([...news.map(i=>i.id),...proposal.map(i=>i.id)])
  const metrics=[{label:'候选内容',n:daily.length,icon:Inbox,v:1},{label:'Daily News',n:news.length,icon:Newspaper,v:2},{label:'X 精选',n:topX.length,icon:XLogo,v:4},{label:'待跟进',n:follow.length,icon:Clock3,v:1}]
  function matches(i:Item,q:string){
   const str=[i.title,i.author,i.url,i.event,i.tags,i.summary,i.insight,i.angle,i.draft,i.note,m.sources.find(t=>t.id===i.source)?.name,m.topics.find(t=>t.id===i.topic)?.name].join(' ').toLowerCase()
@@ -156,8 +158,8 @@ export default function App(){
  const filtered=(view===0?daily:items).filter(i=>{
   if(view===0)return homeTab===0||homeTab===1&&i.status==='待筛选'&&!i.star&&!i.hot||homeTab===2&&(i.star||i.hot)||homeTab===3&&i.status==='待跟进'
   if(f.batch&&i.batch!==f.batch)return false
-  if(view===2&&(!i.star||isX(i)))return false
-  if(view===3&&(sub===0?!i.hot:!allowed(i,m)))return false
+  if(view===2&&(isX(i)||(sub===0?!newsRecommendedIds.has(i.id):!i.star)))return false
+  if(view===3&&(sub===0?!allowed(i,m):!i.hot))return false
   if(view===4&&(!isX(i)||sub===0&&!allowed(i,m)||sub===1&&!i.star||sub===2&&!inPlan(i)||sub===3&&i.reply!=='已回复'))return false
   if(view===5&&(sub===0&&!(i.note||i.rating>=0)||sub===1&&i.status!=='待跟进'))return false
   if(f.from&&i.date<f.from||f.to&&i.date>f.to||f.topic&&i.topic!==f.topic||f.src&&i.source!==f.src||f.status&&i.status!==f.status||f.reply&&i.reply!==f.reply||f.scope==='in'&&!allowed(i,m)||f.scope==='out'&&allowed(i,m)||f.scope==='star'&&!i.star)return false
@@ -204,7 +206,6 @@ export default function App(){
   if(!allowed(c,m)&&!a.hot)c.hot=false
   commit({items:[c,...items.filter(i=>i.id!==a.id&&i.id!==b.id)]},'已合并到主记录');choose([])
  }
- const proposal=daily.filter(i=>!isX(i)&&!i.star&&allowed(i,m)).sort((a,b)=>priority(a,b,m)).slice(0,Math.max(0,10-news.length))
  const common={m,close,toast,busy}
  const sortSelect=<span className="sort"><ArrowDownWideNarrow size={17}/><Select value={sort} options={sorts} label="排序方式" onChange={order}/></span>
  const addBtn=<button className="btn primary mainAdd" onClick={()=>add()}><Plus size={18}/><span>添加内容</span></button>
@@ -232,7 +233,7 @@ export default function App(){
  {!filtered.length&&<Empty text="当天没有符合条件的内容" action="添加内容" click={()=>add()}/>}
  <button className="all" onClick={()=>go(1,{from:day,to:day})}>查看全部候选 <ChevronRight size={15}/></button>
  </section><aside className="rightcol">{autoCard}{tasks}{reply}</aside></div></>
- const sublabels=view===4?['推荐帖子','我的收藏','回复计划','已回复','全部 X 帖子']:view===3?['精选热点','关注范围内']:view===5?['已复盘','待跟进','全部记录']:[]
+ const sublabels=view===4?['推荐帖子','我的收藏','回复计划','已回复','全部 X 帖子']:view===2?['今日推荐 Top 10','已锁定精选']:view===3?['热点榜（关注范围内）','我标记的热点']:view===5?['已复盘','待跟进','全部记录']:[]
  const library=<>
  <div className="pagehead"><h1>{views[view]}{view===2&&<small>{news.length} / 10</small>}</h1>
  <div className="inline">
@@ -257,7 +258,7 @@ export default function App(){
  <div className="listbar"><span>共 {filtered.length} 条 <small>勾选 2–4 条对比</small></span>{sortSelect}</div>
  {filtered.slice(0,limit).map((i,n)=><Fragment key={i.id}><Row i={i} m={m} detail rank={view===2&&f.from===f.to&&!!f.from?n+1:undefined} open={()=>open(i,view===4&&[2,3].includes(sub)?1:view===5?(isX(i)?2:1):0)} star={()=>star(i)} checked={checked.includes(i.id)} select={()=>toggle(i)}/>
  {(view===5&&i.note||view===4&&i.angle)&&<button className="excerpt" onClick={()=>open(i,view===4?1:isX(i)?2:1)}>{view===4?i.angle:i.note}</button>}</Fragment>)}
- {!filtered.length&&<Empty text={f.from&&f.to&&f.from>f.to?'起始日期不能晚于结束日期':view===2?'没有符合条件的 Top 10 事件':view===3&&!sub?'在内容详情中加入 Daily Hot 即可在这里跟踪':'没有符合条件的内容'} action={view===1?'添加内容':'浏览候选池'} click={()=>view===1?add():go(1)}/>}
+ {!filtered.length&&<Empty text={f.from&&f.to&&f.from>f.to?'起始日期不能晚于结束日期':view===2&&sub===1?'尚未手动锁定 Top 10，可点击右上角「补齐当日 Top 10」或点星标加入':view===3&&sub===1?'在内容详情中加入 Daily Hot 即可在这里跟踪':'没有符合条件的内容'} action={view===1?'添加内容':'浏览候选池'} click={()=>view===1?add():go(1)}/>}
  {filtered.length>limit&&<button className="all" onClick={()=>more(limit+30)}>加载更多</button>}
  </section>
  {checked.length>0&&<div className="selection"><span>已选 {checked.length} 条</span><button className="btn" onClick={()=>choose([])}>清空</button><button className="btn primary" disabled={checked.length<2} onClick={()=>pop('compare')}><Columns2 size={16}/>对比</button></div>}
