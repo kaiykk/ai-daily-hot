@@ -114,6 +114,47 @@ test('Node 24 SQLite API: desk optimistic lock, summarize graceful fallback, and
     const xItems = Object.values(deskAfter.data).filter((v) => v && v.source === 'x');
     assert.equal(xItems.length, 1);
     assert.equal(xItems[0].author, '@karpathy');
+
+    // 8. POST /api/sync/import merges upstream Lens export losslessly (adds new + enriches empty summary/insight, never overwrites local note/star)
+    const syncRes = await fetch(`${base}/api/sync/import`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        items: [
+          {
+            id: 'manual-1',
+            source: 'other',
+            title: 'Test Item',
+            url: 'https://example.com/a',
+            summary: '上游补充的一句话摘要',
+            insight: '上游补充的推荐理由',
+            star: true,
+          },
+          {
+            id: 'upstream-x-1',
+            source: 'x',
+            author: '@Arindam_1729',
+            title: 'Andrew Ng just released a new short course on Agent Harness Engineering',
+            url: 'https://x.com/Arindam_1729/status/999888777',
+            oneLiner: '作者介绍了吴恩达的 Agent Harness 工程短课',
+            reason: '适合拿自己的调度器逐项核对模型调用、工具执行和终止条件。',
+            rel: 99,
+            topic: 'agent',
+          },
+        ],
+      }),
+    });
+    assert.equal(syncRes.status, 200);
+    const syncBody = await syncRes.json();
+    assert.equal(syncBody.added, 1);
+    assert.equal(syncBody.enriched, 1);
+
+    const deskSynced = await (await fetch(`${base}/api/desk`)).json();
+    assert.equal(deskSynced.data['item-manual-1'].summary, '上游补充的一句话摘要');
+    assert.equal(deskSynced.data['item-manual-1'].insight, '上游补充的推荐理由');
+    assert.equal(deskSynced.data['item-manual-1'].star, undefined); // local star NOT overwritten
+    assert.equal(deskSynced.data['item-upstream-x-1'].summary, '作者介绍了吴恩达的 Agent Harness 工程短课');
+    assert.equal(deskSynced.data['item-upstream-x-1'].insight, '适合拿自己的调度器逐项核对模型调用、工具执行和终止条件。');
   } finally {
     await new Promise((resolve) => server.close(resolve));
     db.close();

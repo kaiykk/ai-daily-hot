@@ -74,7 +74,7 @@ export function Row({i,m,open,star,detail=false,select,checked,rank}:{i:Item,m:M
  <div className="rowmain"><div className="rowtitle">{i.title}</div>
  <div className="meta"><span>{isX(i)?(i.author||'X'):name}</span><i>·</i><span>{detail?i.date+' ':''}{i.time}</span><Tag topic={topic}/>{detail&&<><span className={i.status==='待跟进'?'orange':''}>{i.status}</span>{isX(i)&&i.reply!=='暂无计划'&&<span>{i.reply}</span>}{i.hot&&<Flame size={15} className="orange"/>}{i.sample&&<span>示例</span>}</>}</div>
  {detail&&i.batch&&<small className="metadata">自动采集 · {i.kind} · {i.published}</small>}
- {detail&&i.summary&&<div className="desc">{i.summary}</div>}
+ {detail&&(i.summary||i.insight)&&<div className="brief">{i.summary&&<div className="briefline"><b className="brieflabel">一句话</b><span>{i.summary}</span></div>}{i.insight&&<div className="briefline"><b className="brieflabel">推荐理由</b><span>{i.insight}</span></div>}</div>}
  </div>
  <span className={'rel '+(!ok?'out':i.rel<85?'mid':'')} title={ok?'个人相关性 '+i.rel+' / 100':'未通过关注范围、相关性或状态筛选'}><span className="signal"><i/><i/><i/></span>{i.rel}%</span>
  </button>

@@ -1,6 +1,6 @@
 "use client"
 import {useState, useRef, useEffect, Fragment} from 'react'
-import {LayoutDashboard, Inbox, Newspaper, Flame, BookOpen, Plus, SlidersHorizontal, Radio, LockKeyhole, ChevronRight, Search, PanelLeft, Clock3, Ellipsis, FileDown, LoaderCircle, ListOrdered, ArrowDownWideNarrow, Layers, Columns2, CircleHelp, RotateCcw} from 'lucide-react'
+import {LayoutDashboard, Inbox, Newspaper, Flame, BookOpen, Plus, SlidersHorizontal, Radio, LockKeyhole, ChevronRight, Search, PanelLeft, Clock3, Ellipsis, FileDown, FileUp, LoaderCircle, ListOrdered, ArrowDownWideNarrow, Layers, Columns2, CircleHelp, RotateCcw} from 'lucide-react'
 import {type Main, type Item, type Workspace, type Task, now, today, initial, blank, allowed, isX, inPlan, duplicate, priority, statuses, replyStates, formatDate} from './model'
 import {DatePicker, TaskRow, Row, Empty, Select, Modal, XLogo, Avatar} from './ui'
 import {ManagerForm, Confirm, ItemEditor, Batch, combine} from './forms'
@@ -35,6 +35,22 @@ export default function App(){
  const [runs,record]=useState<Run[]>([]),[dates,mark]=useState<string[]>([])
  const [cursor,setCursor]=useState<string|null>(null),[historyError,setHistoryError]=useState(false)
  const [archiveLoaded,setArchiveLoaded]=useState(false)
+ const syncInput=useRef<HTMLInputElement>(null)
+ async function handleSyncFile(file:File|undefined){
+  if(!file||lock.current)return
+  lock.current=true;saving(true)
+  try{
+   const text=await file.text()
+   const parsed=JSON.parse(text)
+   const r=await fetch('/api/sync/import',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(parsed)})
+   const d=await r.json() as any
+   if(!r.ok)throw new Error(d?.message||'导入同步失败')
+   await load(true)
+   close()
+   toast(`同步完成：新增 ${d.added} 条，补充摘要 ${d.enriched} 条，跳过重复 ${d.skipped} 条`)
+  }catch(e){toast((e as Error).message||'JSON 格式不正确或同步失败')}
+  finally{saving(false);lock.current=false;if(syncInput.current)syncInput.current.value=''}
+ }
  async function load(stay=false){
   error('')
   try{
@@ -142,7 +158,7 @@ export default function App(){
   if(f.batch&&i.batch!==f.batch)return false
   if(view===2&&(!i.star||isX(i)))return false
   if(view===3&&(sub===0?!i.hot:!allowed(i,m)))return false
-  if(view===4&&(!isX(i)||sub===0&&!i.star||sub===1&&!inPlan(i)||sub===2&&i.reply!=='已回复'))return false
+  if(view===4&&(!isX(i)||sub===0&&!allowed(i,m)||sub===1&&!i.star||sub===2&&!inPlan(i)||sub===3&&i.reply!=='已回复'))return false
   if(view===5&&(sub===0&&!(i.note||i.rating>=0)||sub===1&&i.status!=='待跟进'))return false
   if(f.from&&i.date<f.from||f.to&&i.date>f.to||f.topic&&i.topic!==f.topic||f.src&&i.source!==f.src||f.status&&i.status!==f.status||f.reply&&i.reply!==f.reply||f.scope==='in'&&!allowed(i,m)||f.scope==='out'&&allowed(i,m)||f.scope==='star'&&!i.star)return false
   return matches(i,f.query)
@@ -200,7 +216,7 @@ export default function App(){
  {enabled.length>5&&<button className="all" onClick={()=>go(6)}>查看全部任务</button>}
  </section>
  const reply=<section className="panel replies">
- <div className="panelhead"><div className="inline"><XLogo size={19}/><h2>回复计划</h2><span className="counter">{plans.length}</span></div><button className="icon" title="查看全部回复计划" aria-label="查看全部回复计划" onClick={()=>go(4,{},1)}><ChevronRight size={19}/></button></div>
+ <div className="panelhead"><div className="inline"><XLogo size={19}/><h2>回复计划</h2><span className="counter">{plans.length}</span></div><button className="icon" title="查看全部回复计划" aria-label="查看全部回复计划" onClick={()=>go(4,{},2)}><ChevronRight size={19}/></button></div>
  {plans.slice(0,3).map(i=><button className="plan" key={i.id} onClick={()=>open(i,1)}>
  <div className="inline"><Avatar name={i.author}/><b className="truncate">{i.author||'X 用户'}</b><span className={'state s'+replyStates.indexOf(i.reply)}>{i.reply}</span></div>
  <p>{i.angle||i.title}</p></button>)}
@@ -216,13 +232,15 @@ export default function App(){
  {!filtered.length&&<Empty text="当天没有符合条件的内容" action="添加内容" click={()=>add()}/>}
  <button className="all" onClick={()=>go(1,{from:day,to:day})}>查看全部候选 <ChevronRight size={15}/></button>
  </section><aside className="rightcol">{autoCard}{tasks}{reply}</aside></div></>
- const sublabels=view===4?['精品帖子','回复计划','已回复','全部 X 帖子']:view===3?['精选热点','关注范围内']:view===5?['已复盘','待跟进','全部记录']:[]
+ const sublabels=view===4?['推荐帖子','我的收藏','回复计划','已回复','全部 X 帖子']:view===3?['精选热点','关注范围内']:view===5?['已复盘','待跟进','全部记录']:[]
  const library=<>
  <div className="pagehead"><h1>{views[view]}{view===2&&<small>{news.length} / 10</small>}</h1>
  <div className="inline">
  {view===1&&<button className="btn" onClick={()=>pop('runs')}><Radio size={16}/>采集记录</button>}
+ {view===1&&<button className="btn" onClick={()=>syncInput.current?.click()}><FileUp size={16}/>导入同步</button>}
  {view===1&&<button className="btn" onClick={()=>pop('batch')}><Layers size={16}/>批量导入</button>}
  {view===2&&<button className="btn" onClick={()=>pop('auto')}><ListOrdered size={17}/>补齐当日 Top 10</button>}
+ {view===4&&<button className="btn" onClick={()=>syncInput.current?.click()}><FileUp size={16}/>导入同步</button>}
  {view===4&&<button className="btn" onClick={()=>manageForm('task','','','x')}><Search size={16}/>新建 X 检索</button>}
  </div></div>
  {view===5&&<Journal key={day} date={day} m={m} save={saveMain} busy={busy}/>}
@@ -237,7 +255,7 @@ export default function App(){
  {view===4?<Select label="回复筛选" value={f.reply} onChange={reply=>change({reply})} options={[[ '', '全部进度'],...replyStates]}/>:<Select label="筛选范围" value={f.scope} onChange={scope=>change({scope})} options={[[ '', '全部范围'],['in','通过筛选'],['out','未通过'],['star','已收藏']]}/>}
  <button className="link" onClick={()=>filter(emptyFilter)}><RotateCcw size={14}/>重置</button></div>
  <div className="listbar"><span>共 {filtered.length} 条 <small>勾选 2–4 条对比</small></span>{sortSelect}</div>
- {filtered.slice(0,limit).map((i,n)=><Fragment key={i.id}><Row i={i} m={m} detail rank={view===2&&f.from===f.to&&!!f.from?n+1:undefined} open={()=>open(i,view===4&&[1,2].includes(sub)?1:view===5?(isX(i)?2:1):0)} star={()=>star(i)} checked={checked.includes(i.id)} select={()=>toggle(i)}/>
+ {filtered.slice(0,limit).map((i,n)=><Fragment key={i.id}><Row i={i} m={m} detail rank={view===2&&f.from===f.to&&!!f.from?n+1:undefined} open={()=>open(i,view===4&&[2,3].includes(sub)?1:view===5?(isX(i)?2:1):0)} star={()=>star(i)} checked={checked.includes(i.id)} select={()=>toggle(i)}/>
  {(view===5&&i.note||view===4&&i.angle)&&<button className="excerpt" onClick={()=>open(i,view===4?1:isX(i)?2:1)}>{view===4?i.angle:i.note}</button>}</Fragment>)}
  {!filtered.length&&<Empty text={f.from&&f.to&&f.from>f.to?'起始日期不能晚于结束日期':view===2?'没有符合条件的 Top 10 事件':view===3&&!sub?'在内容详情中加入 Daily Hot 即可在这里跟踪':'没有符合条件的内容'} action={view===1?'添加内容':'浏览候选池'} click={()=>view===1?add():go(1)}/>}
  {filtered.length>limit&&<button className="all" onClick={()=>more(limit+30)}>加载更多</button>}
@@ -270,7 +288,8 @@ export default function App(){
  {(popup==='duplicate'||popup==='merge')&&<Confirm title={popup==='duplicate'?'发现重复内容':'合并为一个事件？'} text={'保留「'+clash[0].title+'」的日期、主题和评分，将「'+clash[1].title+'」的链接、摘要、标签、判断、回复与笔记并入其中。'} label="合并记录" close={()=>{if(popup==='duplicate'){setEdit(clash[1]);pop(items.some(i=>i.id===clash[1].id)?'edit':'add')}else pop('compare')}} ok={merge}/>}
  {popup==='auto'&&<Confirm title={'补齐 '+formatDate(day)+' 的 Top 10'} text={proposal.length?'保留已有精选，按相关性优先加入以下 '+proposal.length+' 条。\n\n'+proposal.map(i=>'· '+i.title).join('\n'):news.length>=10?'当日 Top 10 已满。':'当日没有其他通过筛选的非 X 候选。'} label={proposal.length?'确认加入':'知道了'} close={close} ok={()=>{if(!proposal.length){close();return}commit({items:items.map(i=>proposal.includes(i)?{...i,star:true,status:i.status==='待筛选'?'已读':i.status,sample:false}:i)},'已更新当日 Top 10');filter({...emptyFilter,from:day,to:day})}}/>}
  {popup==='search'&&<Modal title="搜索工作区" close={close}><div className="scroll stack"><div className="query"><Search size={17}/><input autoFocus value={find} placeholder="标题、作者、摘要、标签、回复和复盘…" onChange={e=>search(e.target.value)} onKeyDown={e=>{if(e.key==='Enter')go(1,{query:find})}}/></div>{find.trim()&&Object.entries(m.reviews).filter(([d,v])=>(d+' '+v).toLowerCase().includes(find.trim().toLowerCase())).map(([d,v])=><button key={d} className="tip" onClick={()=>{setDay(d);go(5,{from:d,to:d})}}>{d} · 每日复盘<br/>{v.slice(0,100)}</button>)}<div className="between"><small>{find?'匹配内容':'最近收录'}</small><button className="link" onClick={()=>go(1,{query:find})}>查看全部结果</button></div><div>{items.filter(i=>matches(i,find)).sort((a,b)=>priority(a,b,m,'最新录入')).slice(0,12).map(i=><Row key={i.id} i={i} m={m} open={()=>open(i)} star={()=>star(i)}/>)}{!items.some(i=>matches(i,find))&&!Object.entries(m.reviews).some(([d,v])=>(d+' '+v).toLowerCase().includes(find.trim().toLowerCase()))&&<Empty text="未找到相关内容"/>}</div></div></Modal>}
- {popup==='profile'&&<Modal narrow title="个人工作区" close={close}><div className="scroll stack"><div className="reference"><span className="avatar">AY</span><b>Albert Yang</b></div><small>个人情报与笔记 · 香港时间 UTC+8</small><button className="btn" disabled={!!cursor} onClick={exportFile}><FileDown size={16}/>导出全部数据为 JSON</button>{m.demo&&<button className="btn" onClick={()=>pop('demo')}>管理示例数据</button>}<button className="btn" onClick={()=>go(6,{},0,'topic')}>管理我的关注主题</button></div></Modal>}
+ {popup==='profile'&&<Modal narrow title="个人工作区" close={close}><div className="scroll stack"><div className="reference"><span className="avatar">AY</span><b>Albert Yang</b></div><small>个人情报与笔记 · 香港时间 UTC+8</small><button className="btn primary" disabled={busy} onClick={()=>syncInput.current?.click()}><FileUp size={16}/>导入上游 Lens JSON 同步</button><button className="btn" disabled={!!cursor} onClick={exportFile}><FileDown size={16}/>导出全部数据为 JSON</button>{m.demo&&<button className="btn" onClick={()=>pop('demo')}>管理示例数据</button>}<button className="btn" onClick={()=>go(6,{},0,'topic')}>管理我的关注主题</button></div></Modal>}
+ <input ref={syncInput} type="file" accept=".json,application/json" style={{display:'none'}} onChange={e=>handleSyncFile(e.target.files?.[0])}/>
  {popup==='demo'&&<Confirm title="示例数据" text="示例使用公开文章和帖子演示筛选与回复流程。收录时间、相关性、任务进度和笔记均为演示值。清除后，保留你添加或修改过的内容，以及可编辑的主题、来源、任务与规则。" label="清除示例" close={close} ok={()=>pop('clear')}/>}
  {popup==='clear'&&<Confirm danger title="确认清除示例？" text={'将永久清除 '+items.filter(i=>i.sample).length+' 条未修改的示例及示例任务进度。'} label="确认清除" close={close} ok={clearSamples}/>}
  {msg&&popup==='none'&&<div className="toast" role="status">{msg}</div>}

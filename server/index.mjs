@@ -8,6 +8,7 @@ import { handleDeskGet, handleDeskPost } from './desk.mjs';
 import { handleCollectGet, handleCollectPost } from './collect.mjs';
 import { getSummarizeStatus, summarizeItem } from './summarize.mjs';
 import { handleXIngestPost, handleXFetchPost } from './x-ingest.mjs';
+import { handleSyncImportPost } from './sync.mjs';
 
 loadEnv();
 
@@ -159,6 +160,13 @@ export function createServer({ dbPath } = {}) {
       if (url.pathname === '/api/x/fetch' && req.method === 'POST') {
         const body = await readJsonBody(req);
         const out = await handleXFetchPost(req, db, body);
+        sendJson(res, out.status, out.body);
+        return;
+      }
+
+      if (url.pathname === '/api/sync/import' && req.method === 'POST') {
+        const body = await readJsonBody(req, 15 * 1024 * 1024);
+        const out = await handleSyncImportPost(req, db, body);
         sendJson(res, out.status, out.body);
         return;
       }
